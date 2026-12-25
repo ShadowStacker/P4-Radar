@@ -1,6 +1,7 @@
 // The phone page's web server (esp_http_server on port 80), its name on the
 // network (mDNS: plane-radar.local), and writing an uploaded firmware file.
 
+#include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -23,7 +24,12 @@ namespace {
 
 const char* TAG = "web";
 
+// The server has one task: a client that stalls holds up everyone else.
+constexpr uint32_t kBodyMaxMs = 15000;           // a small body (settings, a form) in full
+constexpr uint32_t kUploadMaxMs = 10 * 60000;    // a firmware file or backup in full
+
 httpd_handle_t s_server = nullptr;
+std::atomic<bool> s_stopping{false};  // the old server is on its way out
 WebHandler s_handler;
 bool s_mdns = false;
 WebStats s_stats;  // written by the server task, read by the UI (a torn read only garbles a label)
@@ -85,18 +91,24 @@ esp_err_t onRequest(httpd_req_t* req) {
   if (q) r.query = q + 1;
   r.cookie = header(req, "Cookie");
   r.content_length = req->content_len;
+  const uint32_t start = millis();
   if (req->content_len <= kWebMaxBody) {
     r.body.resize(req->content_len);
     size_t got = 0;
     while (got < req->content_len) {
       const int n = httpd_req_recv(req, &r.body[got], req->content_len - got);
-      if (n == HTTPD_SOCK_ERR_TIMEOUT) continue;
-      if (n <= 0) return ESP_FAIL;
-      got += static_cast<size_t>(n);
+      if (n <= 0 && n != HTTPD_SOCK_ERR_TIMEOUT) return ESP_FAIL;
+      if (n > 0) got += static_cast<size_t>(n);
+      if (got < req->content_len && (s_stopping || millis() - start > kBodyMaxMs)) {
+        ESP_LOGW(TAG, "gave up on a request that stalled");
+        httpd_resp_send_408(req);
+        return ESP_FAIL;  // closes the connection
+      }
     }
   } else {
-    r.read = [req](char* buf, size_t len) -> int {
+    r.read = [req, start](char* buf, size_t len) -> int {
       for (int tries = 0; tries < 5; ++tries) {
+        if (s_stopping || millis() - start > kUploadMaxMs) return -1;
         const int n = httpd_req_recv(req, buf, len);
         if (n != HTTPD_SOCK_ERR_TIMEOUT) return n < 0 ? -1 : n;
       }
@@ -136,6 +148,7 @@ void startMdns() {
 
 bool webServerStart(WebHandler handler) {
   if (s_server != nullptr) return true;
+  if (s_stopping) return false;
   s_handler = std::move(handler);
   httpd_config_t cfg = HTTPD_DEFAULT_CONFIG();
   cfg.stack_size = 12 * 1024;
@@ -170,10 +183,24 @@ bool webServerStart(WebHandler handler) {
 
 void webServerStop() {
   if (s_server == nullptr) return;
-  httpd_stop(s_server);
+  // httpd_stop() waits for the request in progress, which may itself be
+  // waiting for this (the UI) task or for a slow client: not here.
+  httpd_handle_t old = s_server;
   s_server = nullptr;
   s_stats.running = false;
+  s_stopping = true;
+  const auto stop = [](void* server) {
+    httpd_stop(server);
+    s_stopping = false;
+    vTaskDelete(nullptr);
+  };
+  if (xTaskCreatePinnedToCore(stop, "webstop", 4096, old, 3, nullptr, 0) != pdPASS) {
+    httpd_stop(old);
+    s_stopping = false;
+  }
 }
+
+bool webServerStopping() { return s_stopping; }
 
 WebStats webStats() { return s_stats; }
 

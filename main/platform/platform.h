@@ -216,7 +216,10 @@ extern const int kWebPort;
  * server's own task, one request at a time.
  */
 bool webServerStart(WebHandler handler);
+/** Stops serving. A request in progress may take a few seconds to end: that happens in the background. */
 void webServerStop();
+/** True until a stopped server is really gone (it can't start again before). */
+bool webServerStopping();
 
 /** What the web server has seen, for the radar's own phone page screen (problems without a serial cable). */
 struct WebStats {

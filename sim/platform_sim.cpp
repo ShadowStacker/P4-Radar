@@ -629,6 +629,7 @@ bool webServerStart(WebHandler handler) {
 }
 
 void webServerStop() { sim::g_web_handler = nullptr; }
+bool webServerStopping() { return false; }
 
 WebStats webStats() {
   WebStats s;

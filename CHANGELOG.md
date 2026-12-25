@@ -10,6 +10,28 @@ for your board size **and** your ESP32-P4 chip revision. See
 From v1.12.0 on, upgrading keeps your Wi-Fi, home location, settings and
 favorites. **Before v1.12.0 every update erased them** (see v1.12.0).
 
+## [v1.50.1] - 2026-12-25
+
+### Fixed
+- **Crash when Wi-Fi connected or dropped while the Phone settings page was
+  open.** The page rebuilt itself and then went on using what it had just
+  deleted.
+- **The map no longer flies away.** Flick the map, open a menu before it stops,
+  and closing the menu could throw it hundreds of kilometres off.
+- **A phone or computer that stalls while sending can't hang the phone page**,
+  or freeze the screen when you switch the page off.
+- **Wi-Fi names of exactly 32 characters** and 64-digit keys work: the last
+  character was cut off.
+- The map credit stays after a theme change instead of going blank.
+- The explanation on the Home Assistant page is shown in full.
+
+### Changed
+- Compressed data (flight history, saved map lines, icons, replays) unpacks
+  about twice as fast in tests on a PC.
+- Recording the replay takes far less working memory each time: 64 KB with 200
+  aircraft around instead of 256 KB, and less with fewer.
+- Each aircraft's icon is looked up once per update instead of in every frame.
+
 ## [v1.50.0] - 2026-11-09
 
 ### Added

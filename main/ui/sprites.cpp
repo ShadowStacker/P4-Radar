@@ -438,6 +438,4 @@ void trim(uint32_t now_ms) {
 
 size_t cacheBytes() { return s_cache_bytes; }
 
-Kind kindFor(const char* type, const char* category) { return core::aircraft::iconFor(type, category); }
-
 }  // namespace ui::sprites

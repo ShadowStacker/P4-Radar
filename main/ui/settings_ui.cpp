@@ -56,6 +56,12 @@ State s;
 
 void showPage(Page page);
 
+/** Calls the page's tick. A copy: a tick may show another page, which replaces s.tick. */
+void runTick() {
+  const std::function<void()> tick = s.tick;
+  if (tick) tick();
+}
+
 void changed() {
   app::settingsChanged();
   RadarView::get().markStaticDirty();
@@ -63,12 +69,22 @@ void changed() {
 
 std::string fmtStr(const char* f, ...) __attribute__((format(printf, 1, 2)));
 std::string fmtStr(const char* f, ...) {
-  char buf[96];
-  va_list ap;
+  char buf[96];  // enough for nearly everything
+  va_list ap, again;
   va_start(ap, f);
-  std::vsnprintf(buf, sizeof(buf), f, ap);
+  va_copy(again, ap);
+  const int n = std::vsnprintf(buf, sizeof(buf), f, ap);
   va_end(ap);
-  return buf;
+  std::string out;
+  if (n >= static_cast<int>(sizeof(buf))) {
+    out.resize(static_cast<size_t>(n) + 1);  // vsnprintf writes the ending zero too
+    std::vsnprintf(&out[0], out.size(), f, again);
+    out.resize(static_cast<size_t>(n));
+  } else if (n > 0) {
+    out.assign(buf, static_cast<size_t>(n));
+  }
+  va_end(again);
+  return out;
 }
 
 // ---------------------------------------------------------------------------
@@ -2377,7 +2393,10 @@ void pagePhone() {
   // The address appears once Wi-Fi connects.
   const bool had_url = !url.empty();
   s.tick = [had_url, server, visits] {
-    if (!app::web::address().empty() != had_url) showPage(Page::Phone);
+    if (!app::web::address().empty() != had_url) {
+      showPage(Page::Phone);  // deletes the labels below
+      return;
+    }
     if (server == nullptr) return;
     const plat::WebStats ws = plat::webStats();
     const int test = app::web::selfTest();
@@ -2521,12 +2540,10 @@ void showPage(Page page) {
     case Page::Silenced: pageSilenced(); break;
     default: pageMain(); break;
   }
-  if (s.tick) s.tick();
+  runTick();
 }
 
-void onTimer(lv_timer_t*) {
-  if (s.tick) s.tick();
-}
+void onTimer(lv_timer_t*) { runTick(); }
 
 }  // namespace
 

@@ -55,7 +55,4 @@ const lv_draw_buf_t* bookmarkIcon(int32_t size);
 /** White magnifying glass (search), `size` px square. Cached. */
 const lv_draw_buf_t* searchIcon(int32_t size);
 
-/** The icon for an aircraft: by its ICAO type ("B738"), else its emitter category ("A3"). */
-Kind kindFor(const char* type, const char* category);
-
 }  // namespace ui::sprites

@@ -208,6 +208,37 @@ void testViewport() {
   }
   CHECK(t < 10000);
 
+  // A flick, then a menu for 20 s: the map stays put afterwards.
+  auto flick = [&vp] {
+    vp.setCenter({48.0, 2.0});
+    vp.setRadiusKm(30);
+    vp.dragBegin({400, 400}, 0);
+    for (int i = 1; i <= 5; ++i) vp.dragUpdate({400.0f + i * 20, 400}, i * 10);
+    vp.dragEnd(55);
+    vp.update(71);
+  };
+  flick();
+  const core::LatLon left_at = vp.center();
+  vp.pause();
+  CHECK(!vp.update(20071));
+  CHECK_NEAR(core::distanceKm(left_at, vp.center()), 0, 1e-9);
+  // A stall without a pause moves it one longer step, not 20 s worth.
+  flick();
+  vp.update(20071);
+  CHECK(core::distanceKm(left_at, vp.center()) < 60);
+  vp.stopAnimation();
+  // The same for a held zoom button; a fly-to still arrives.
+  vp.setRadiusKm(30);
+  vp.setZoomRate(1.0, 1000);
+  vp.update(21000);
+  CHECK(vp.radiusKm() > 24);
+  vp.pause();
+  CHECK(!vp.animating());
+  vp.flyTo({48.0, 2.0}, 30, 1000, 500);
+  vp.pause();
+  vp.update(21000);
+  CHECK_NEAR(vp.radiusKm(), 30, 1e-6);
+
   CHECK_NEAR(core::niceRingStep(40, 4), 10, 1e-9);
   CHECK_NEAR(core::niceRingStep(25, 4), 5, 1e-9);
   CHECK_NEAR(core::niceRingStep(13, 4), 2.5, 1e-9);
@@ -1146,6 +1177,22 @@ void testTraffic() {
   }
   CHECK(aaa != nullptr && aaa->trail_count == 2);  // moved ~1.1 km -> two trail points
 
+  // The icon follows the type, also when the feed learns it later.
+  {
+    core::TrafficStore icons;
+    core::Aircraft a = mk("abc", 52.5, 5.0);
+    a.type[0] = '\0';
+    std::snprintf(a.category, sizeof(a.category), "A7");
+    icons.update({a}, 1000, zone);
+    icons.snapshot(snap);
+    CHECK(snap[0].icon == core::aircraft::Icon::Rotor);
+    std::snprintf(a.type, sizeof(a.type), "A109");
+    icons.update({a}, 2000, zone);
+    icons.snapshot(snap);
+    CHECK(snap[0].icon == core::aircraft::Icon::X_A109);
+    store.snapshot(snap);
+  }
+
   // Aircraft missing from fetches are dropped after the timeout.
   store.update({mk("ccc", 52.0, 5.011)}, 6000 + core::TrafficStore::kDropAfterMs + 1, zone);
   store.snapshot(snap);
@@ -1364,6 +1411,26 @@ void testInflate() {
   const std::string raw = zlibCompress(small, -15, 9);
   std::string out;
   CHECK(core::inflateRaw(raw.data(), raw.size(), &out, 1000) && out == small);
+
+  // Skewed data has codes longer than the lookup table's; blocks of every
+  // kind in one stream; whatever follows the stream is left alone.
+  std::string skewed;
+  for (int s = 0; s < 18; ++s) skewed.append(size_t{1} << (17 - s), static_cast<char>('A' + s));
+  for (size_t i = skewed.size() - 1; i > 0; --i) {
+    x = x * 1103515245u + 12345u;
+    std::swap(skewed[i], skewed[(x >> 8) % (i + 1)]);
+  }
+  for (const std::string& in : {skewed, text + noise + text + small, std::string(100000, 'z'), std::string()}) {
+    for (int level : {1, 6, 9}) {
+      const std::string packed = zlibCompress(in, -15, level) + "tail";
+      out.clear();
+      CHECK(core::inflateRaw(packed.data(), packed.size(), &out, 1 << 24) && out == in);
+    }
+  }
+  for (size_t n = 0; n < raw.size(); ++n) {  // cut short anywhere: refused
+    out.clear();
+    CHECK(!core::inflateRaw(raw.data(), n, &out, 1000));
+  }
 
   // Output limit and corrupt input fail cleanly.
   const std::string gz = zlibCompress(text, 15 + 16, 6);
@@ -2250,6 +2317,12 @@ void testDeflate() {
   CHECK(n == data.size() && std::memcmp(out.data(), data.data(), n) == 0);
   CHECK(core::crc32(0, "123456789", 9) == 0xCBF43926u);
   CHECK(core::adler32(1, reinterpret_cast<const uint8_t*>("Wikipedia"), 9) == 0x11E60398u);
+  // Sizes around those where the search tables grow.
+  for (size_t len : {255, 256, 257, 4095, 4097, 32767, 32768, 32769, 66000}) {
+    const std::string r = core::deflateRaw(p, len);
+    std::string b;
+    CHECK(core::inflateRaw(r.data(), r.size(), &b, 1 << 20) && b == data.substr(0, len));
+  }
   // Edge cases: empty and tiny inputs.
   for (const std::string& s : {std::string(), std::string("a"), std::string("abcabcabcabc")}) {
     const std::string r = core::deflateRaw(reinterpret_cast<const uint8_t*>(s.data()), s.size());

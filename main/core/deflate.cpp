@@ -16,7 +16,7 @@ constexpr uint16_t kDistBase[30] = {1,   2,   3,   4,   5,   7,    9,    13,   1
 constexpr uint8_t kDistExtra[30] = {0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13};
 
 constexpr int kWindow = 32768;
-constexpr int kHashBits = 15;
+constexpr int kMaxHashBits = 15;
 constexpr int kMaxChain = 8;
 constexpr int kMinMatch = 3, kMaxMatch = 258;
 
@@ -67,9 +67,9 @@ void match(BitWriter& w, int len, int dist) {
   if (kDistExtra[di]) w.bits(static_cast<uint32_t>(dist - kDistBase[di]), kDistExtra[di]);
 }
 
-inline uint32_t hash3(const uint8_t* p) {
+inline uint32_t hash3(const uint8_t* p, int bits) {
   return ((static_cast<uint32_t>(p[0]) << 16 | static_cast<uint32_t>(p[1]) << 8 | p[2]) * 2654435761u) >>
-         (32 - kHashBits);
+         (32 - bits);
 }
 
 }  // namespace
@@ -80,19 +80,26 @@ std::string deflateRaw(const uint8_t* data, size_t len) {
   BitWriter w(&out);
   w.bits(1, 1);  // BFINAL
   w.bits(1, 2);  // fixed Huffman codes
-  std::vector<int32_t> head(1u << kHashBits, -1);
-  std::vector<int32_t> prev(kWindow, -1);
+  // Search tables no bigger than the data needs: 256 KB for a screenshot, but
+  // 8 to 64 KB for most replay frames (written every few seconds). In data
+  // smaller than the window every position has a slot of its own.
+  int hash_bits = 8;
+  while (hash_bits < kMaxHashBits && (size_t{1} << hash_bits) < len) ++hash_bits;
+  size_t window = 256;
+  while (window < static_cast<size_t>(kWindow) && window < len) window *= 2;
+  std::vector<int32_t> head(size_t{1} << hash_bits, -1);
+  std::vector<int32_t> prev(window, -1);
   size_t i = 0;
   auto insert = [&](size_t pos) {
     if (pos + kMinMatch > len) return;
-    const uint32_t h = hash3(data + pos);
-    prev[pos % kWindow] = head[h];
+    const uint32_t h = hash3(data + pos, hash_bits);
+    prev[pos & (window - 1)] = head[h];
     head[h] = static_cast<int32_t>(pos);
   };
   while (i < len) {
     int best_len = 0, best_dist = 0;
     if (i + kMinMatch <= len) {
-      int32_t cand = head[hash3(data + i)];
+      int32_t cand = head[hash3(data + i, hash_bits)];
       const size_t max_len = std::min<size_t>(kMaxMatch, len - i);
       for (int chain = 0; cand >= 0 && chain < kMaxChain; ++chain) {
         const size_t dist = i - static_cast<size_t>(cand);
@@ -106,7 +113,7 @@ std::string deflateRaw(const uint8_t* data, size_t len) {
           best_dist = static_cast<int>(dist);
           if (n == max_len) break;
         }
-        const int32_t next = prev[cand % kWindow];
+        const int32_t next = prev[static_cast<size_t>(cand) & (window - 1)];
         if (next >= cand) break;
         cand = next;
       }

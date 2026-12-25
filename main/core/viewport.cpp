@@ -1,8 +1,15 @@
 #include "core/viewport.h"
 
+#include <algorithm>
 #include <cmath>
 
 namespace core {
+
+namespace {
+// The longest step a glide or held zoom takes at once: after a stall the map
+// carries on from where it was instead of jumping.
+constexpr uint32_t kMaxStepMs = 250;
+}  // namespace
 
 void Viewport::setScreen(int width, int height) {
   width_ = width;
@@ -146,7 +153,7 @@ void Viewport::setZoomRate(double octaves_per_s, uint32_t now_ms) {
 bool Viewport::update(uint32_t now_ms) {
   if (zoom_rate_ != 0) {
     const double ramp = std::min(1.0, (now_ms - zoom_start_ms_) / 300.0);
-    const double dt_s = (now_ms - zoom_last_ms_) / 1000.0;
+    const double dt_s = std::min(now_ms - zoom_last_ms_, kMaxStepMs) / 1000.0;
     zoom_last_ms_ = now_ms;
     km_per_px_ *= std::exp2(-zoom_rate_ * ramp * dt_s);
     clampScale();
@@ -167,7 +174,7 @@ bool Viewport::update(uint32_t now_ms) {
     return true;
   }
   if (flinging_) {
-    const uint32_t dt = now_ms - fling_last_ms_;
+    const uint32_t dt = std::min(now_ms - fling_last_ms_, kMaxStepMs);
     fling_last_ms_ = now_ms;
     if (dt == 0) return true;
     panPx(velocity_.x * dt, velocity_.y * dt);

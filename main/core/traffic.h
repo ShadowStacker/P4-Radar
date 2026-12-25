@@ -8,6 +8,7 @@
 
 #include <string>
 
+#include "core/aircraft_types.h"
 #include "core/favorites.h"
 #include "core/geo.h"
 
@@ -55,6 +56,7 @@ struct Track {
   bool close_alerted = false;
   bool favorite_near_alerted = false;
   bool watch_alerted = false;  // announced as a watchlist aircraft
+  aircraft::Icon icon = aircraft::Icon::Generic;  // from ac's type and category (looked up once per fetch, not per frame)
 
   /** i = 0 is the oldest retained point. */
   const TrailPoint& trailAt(int i) const {

@@ -286,8 +286,10 @@ void wifiConnect(const char* ssid, const char* pass) {
   if (ssid == nullptr || ssid[0] == '\0') return;
 
   wifi_config_t wc = {};
-  std::snprintf(reinterpret_cast<char*>(wc.sta.ssid), sizeof(wc.sta.ssid), "%s", ssid);
-  std::snprintf(reinterpret_cast<char*>(wc.sta.password), sizeof(wc.sta.password), "%s", pass ? pass : "");
+  // These fields need no ending zero: a 32-character name and a 64-digit key
+  // fill them completely (snprintf would cut off the last character).
+  std::memcpy(wc.sta.ssid, ssid, strnlen(ssid, sizeof(wc.sta.ssid)));
+  if (pass) std::memcpy(wc.sta.password, pass, strnlen(pass, sizeof(wc.sta.password)));
   wc.sta.threshold.authmode = (pass && pass[0]) ? WIFI_AUTH_WPA_PSK : WIFI_AUTH_OPEN;
   wc.sta.pmf_cfg.capable = true;
   wc.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;

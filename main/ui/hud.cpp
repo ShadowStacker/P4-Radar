@@ -40,6 +40,7 @@ struct Hud {
   lv_obj_t* map_btn = nullptr;
   lv_obj_t* credit = nullptr;
   lv_obj_t* credit_label = nullptr;
+  core::tiles::Variant credit_shown = core::tiles::Variant::kCount;  // the map credit_label names (new label: none)
   lv_obj_t* mute = nullptr;
   lv_obj_t* mute_label = nullptr;
   lv_obj_t* clock = nullptr;
@@ -152,9 +153,10 @@ void updateStatus() {
     const core::tiles::Variant v = RadarView::get().mapVariant();
     setHidden(h.credit, v == core::tiles::Variant::None);
     // Only when it changes: setting a label's text re-lays it out and redraws it.
-    static core::tiles::Variant s_shown = core::tiles::Variant::kCount;
-    if (v != core::tiles::Variant::None && v != s_shown) setLabelText(h.credit_label, core::tiles::attribution(v));
-    s_shown = v;
+    if (v != core::tiles::Variant::None && v != h.credit_shown) {
+      setLabelText(h.credit_label, core::tiles::attribution(v));
+    }
+    h.credit_shown = v;
   }
 
   if (h.mute_label) {

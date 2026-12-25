@@ -539,7 +539,7 @@ void service() {
     }
   }
   core::Settings& st = settings();
-  if (st.web_enabled && !s_running) {
+  if (st.web_enabled && !s_running && !plat::webServerStopping()) {
     s_running = plat::webServerStart(handle);
     std::printf("web: %s\n", s_running ? "phone page running" : "phone page FAILED to start");
     if (!s_running) st.web_enabled = false;  // don't retry every tick

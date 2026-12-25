@@ -125,7 +125,8 @@ UpdateEvents TrafficStore::update(const std::vector<Aircraft>& fresh, uint32_t n
   for (const Aircraft& a : *list) {
     const bool quiet = watch.silenced != nullptr && containsHex(*watch.silenced, a.hex);
     Track* t = find(a.hex);
-    if (t == nullptr) {
+    const bool created = t == nullptr;
+    if (created) {
       if (tracks_.size() < kMaxTracks) {
         tracks_.emplace_back();
         t = &tracks_.back();
@@ -151,6 +152,9 @@ UpdateEvents TrafficStore::update(const std::vector<Aircraft>& fresh, uint32_t n
       ++ev.new_emergencies;
     }
 
+    if (created || std::strcmp(t->ac.type, a.type) != 0 || std::strcmp(t->ac.category, a.category) != 0) {
+      t->icon = aircraft::iconFor(a.type, a.category);
+    }
     t->ac = a;
     const uint32_t age_ms = static_cast<uint32_t>(a.seen_pos_s * 1000.0f);
     t->fix_ms = now_ms - age_ms;

@@ -255,6 +255,7 @@ void RadarView::destroy() {
 void RadarView::setPaused(bool paused) {
   if (timer_ == nullptr) return;
   if (paused) {
+    vp_.pause();
     lv_timer_pause(timer_);
   } else {
     static_dirty_ = true;
@@ -1104,7 +1105,7 @@ void RadarView::prepareBlips(uint32_t now) {
     b.selected = selected_hex_ == t.ac.hex;
     b.emergency = t.ac.emergency;
     b.favorite = core::containsHex(favorites_, t.ac.hex);
-    b.kind = static_cast<uint16_t>(sprites::kindFor(t.ac.type, t.ac.category));
+    b.kind = static_cast<uint16_t>(t.icon);
     b.small = small_sprites_ && !b.selected && !b.emergency && !b.favorite;
     b.heading = t.ac.heading_deg;
     b.color = useAltitudeColors(st) ? altitudeColor(t.ac.alt_ft, t.ac.on_ground)

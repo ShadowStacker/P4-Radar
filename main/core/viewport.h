@@ -72,6 +72,15 @@ class Viewport {
     flying_ = flinging_ = false;
     zoom_rate_ = 0;
   }
+  /**
+   * The screen stops being updated for a while (a menu opens): ends a glide
+   * and a held zoom, whose motion would otherwise cover the whole pause at
+   * once. A fly-to stays: it just arrives.
+   */
+  void pause() {
+    flinging_ = false;
+    zoom_rate_ = 0;
+  }
 
   /**
    * Animated zoom by `factor` (>1 = in) about the center. Steps in quick

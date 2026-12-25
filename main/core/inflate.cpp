@@ -1,10 +1,12 @@
-// Minimal DEFLATE decoder (RFC 1951) with a gzip wrapper (RFC 1952). Small
-// and slow-ish, which is fine for the occasional trace file of a few hundred
-// kilobytes. Canonical Huffman decoding as in zlib's "puff".
+// DEFLATE decoder (RFC 1951) with a gzip wrapper (RFC 1952). Codes of up to
+// kFastBits are found with one table lookup; the rare longer ones bit by bit,
+// with canonical Huffman decoding as in zlib's "puff".
 
 #include "core/inflate.h"
 
 #include <cstring>
+#include <memory>
+#include <new>
 
 namespace core {
 
@@ -13,10 +15,17 @@ namespace {
 constexpr int kMaxBits = 15;
 constexpr int kMaxLitLen = 288;
 constexpr int kMaxDist = 30;
+constexpr int kFastBits = 9;
 
 struct Huffman {
   uint16_t count[kMaxBits + 1];  // number of codes of each length
   uint16_t symbol[kMaxLitLen];   // symbols ordered by code
+  uint16_t fast[1 << kFastBits];  // next bits of input -> symbol << 4 | code length; 0 = longer or no code
+};
+
+// On the heap: too big for the smaller task stacks.
+struct Tables {
+  Huffman lencode, distcode;
 };
 
 class Inflater {
@@ -25,6 +34,8 @@ class Inflater {
       : in_(in), len_(len), out_(out), max_out_(max_out) {}
 
   bool run() {
+    t_.reset(new (std::nothrow) Tables);
+    if (t_ == nullptr) return false;
     for (;;) {
       const int last = bits(1);
       const int type = bits(2);
@@ -41,22 +52,25 @@ class Inflater {
     }
   }
 
-  size_t consumed() const { return pos_; }
-
  private:
-  int bits(int need) {
-    uint32_t val = bitbuf_;
-    while (bitcnt_ < need) {
-      if (pos_ >= len_) {
-        err_ = true;
-        return 0;
-      }
-      val |= static_cast<uint32_t>(in_[pos_++]) << bitcnt_;
+  /** Tops up the bit buffer to at least 25 bits, or to all that is left. */
+  void refill() {
+    while (bitcnt_ <= 24 && pos_ < len_) {
+      bitbuf_ |= static_cast<uint32_t>(in_[pos_++]) << bitcnt_;
       bitcnt_ += 8;
     }
-    bitbuf_ = val >> need;
+  }
+
+  int bits(int need) {  // up to 13
+    if (bitcnt_ < need) refill();
+    if (bitcnt_ < need) {
+      err_ = true;
+      return 0;
+    }
+    const uint32_t val = bitbuf_ & ((1u << need) - 1);
+    bitbuf_ >>= need;
     bitcnt_ -= need;
-    return static_cast<int>(val & ((1u << need) - 1));
+    return static_cast<int>(val);
   }
 
   bool put(char c) {
@@ -66,6 +80,7 @@ class Inflater {
   }
 
   bool stored() {
+    pos_ -= static_cast<size_t>(bitcnt_ / 8);  // whole bytes read ahead; the rest of the current one is skipped
     bitbuf_ = 0;
     bitcnt_ = 0;
     if (pos_ + 4 > len_) return false;
@@ -79,6 +94,14 @@ class Inflater {
   }
 
   int decode(const Huffman& h) {
+    if (bitcnt_ < kMaxBits) refill();
+    const uint16_t e = h.fast[bitbuf_ & ((1u << kFastBits) - 1)];
+    const int n = e & 15;
+    if (n != 0 && n <= bitcnt_) {
+      bitbuf_ >>= n;
+      bitcnt_ -= n;
+      return e >> 4;
+    }
     int code = 0, first = 0, index = 0;
     for (int len = 1; len <= kMaxBits; ++len) {
       code |= bits(1);
@@ -97,6 +120,7 @@ class Inflater {
   // allowed (single-code distance trees are legal).
   static bool build(Huffman* h, const uint8_t* length, int n) {
     std::memset(h->count, 0, sizeof(h->count));
+    std::memset(h->fast, 0, sizeof(h->fast));
     for (int s = 0; s < n; ++s) h->count[length[s]]++;
     if (h->count[0] == n) return true;
     int left = 1;
@@ -110,6 +134,19 @@ class Inflater {
     for (int len = 1; len < kMaxBits; ++len) offs[len + 1] = offs[len] + h->count[len];
     for (int s = 0; s < n; ++s) {
       if (length[s] != 0) h->symbol[offs[length[s]]++] = static_cast<uint16_t>(s);
+    }
+    // Every kFastBits-bit input that starts with a short code (codes arrive
+    // with their first bit lowest, so they go in reversed).
+    unsigned code = 0;
+    int index = 0;
+    for (int len = 1; len <= kFastBits; ++len) {
+      for (int i = 0; i < h->count[len]; ++i, ++code, ++index) {
+        unsigned rev = 0;
+        for (int b = 0; b < len; ++b) rev |= ((code >> b) & 1u) << (len - 1 - b);
+        const uint16_t e = static_cast<uint16_t>(h->symbol[index] << 4 | len);
+        for (unsigned k = rev; k < (1u << kFastBits); k += 1u << len) h->fast[k] = e;
+      }
+      code <<= 1;
     }
     return true;
   }
@@ -139,28 +176,26 @@ class Inflater {
         if (dsym < 0 || dsym >= 30) return false;
         const size_t dist = kDBase[dsym] + bits(kDExt[dsym]);
         if (err_ || dist > out_->size() || out_->size() + len > max_out_) return false;
-        const size_t from = out_->size() - dist;
-        for (size_t i = 0; i < len; ++i) out_->push_back((*out_)[from + i]);
+        const size_t to = out_->size(), from = to - dist;
+        out_->resize(to + len);
+        char* p = &(*out_)[0];
+        if (dist >= len) std::memcpy(p + to, p + from, len);
+        else for (size_t i = 0; i < len; ++i) p[to + i] = p[from + i];  // overlapping: repeats the pattern
       }
     }
   }
 
   bool fixedBlock() {
-    static Huffman lencode, distcode;
-    static bool built = false;
-    if (!built) {
-      uint8_t lengths[kMaxLitLen];
-      int s = 0;
-      for (; s < 144; ++s) lengths[s] = 8;
-      for (; s < 256; ++s) lengths[s] = 9;
-      for (; s < 280; ++s) lengths[s] = 7;
-      for (; s < kMaxLitLen; ++s) lengths[s] = 8;
-      build(&lencode, lengths, kMaxLitLen);
-      for (s = 0; s < kMaxDist; ++s) lengths[s] = 5;
-      build(&distcode, lengths, kMaxDist);
-      built = true;
-    }
-    return codes(lencode, distcode);
+    uint8_t lengths[kMaxLitLen];
+    int s = 0;
+    for (; s < 144; ++s) lengths[s] = 8;
+    for (; s < 256; ++s) lengths[s] = 9;
+    for (; s < 280; ++s) lengths[s] = 7;
+    for (; s < kMaxLitLen; ++s) lengths[s] = 8;
+    build(&t_->lencode, lengths, kMaxLitLen);
+    for (s = 0; s < kMaxDist; ++s) lengths[s] = 5;
+    build(&t_->distcode, lengths, kMaxDist);
+    return codes(t_->lencode, t_->distcode);
   }
 
   bool dynamicBlock() {
@@ -173,7 +208,8 @@ class Inflater {
     uint8_t lengths[kMaxLitLen + kMaxDist];
     std::memset(lengths, 0, sizeof(lengths));
     for (int i = 0; i < ncode; ++i) lengths[kOrder[i]] = static_cast<uint8_t>(bits(3));
-    Huffman lencode, distcode;
+    Huffman& lencode = t_->lencode;
+    Huffman& distcode = t_->distcode;
     if (err_ || !build(&lencode, lengths, 19)) return false;
 
     int index = 0;
@@ -211,6 +247,7 @@ class Inflater {
   bool err_ = false;
   std::string* out_;
   size_t max_out_;
+  std::unique_ptr<Tables> t_;
 };
 
 }  // namespace
